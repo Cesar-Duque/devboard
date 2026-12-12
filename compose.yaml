@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: devboard
+      POSTGRES_PASSWORD: ${BOARD_DB_PASSWORD:-local-devboard}
+      POSTGRES_DB: devboard
+    volumes:
+      - tasks:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devboard"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://devboard:${BOARD_DB_PASSWORD:-local-devboard}@db:5432/devboard
+    ports:
+      - "127.0.0.1:${BOARD_PORT:-5191}:3000"
+volumes:
+  tasks:
