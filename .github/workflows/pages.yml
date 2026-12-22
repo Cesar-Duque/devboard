@@ -17,6 +17,13 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run demo
+      - name: Test backups, bulk editing and history in Chrome
+        run: |
+          mkdir -p .demo/preview
+          cp -r .demo/out .demo/preview/devboard
+          python3 -m http.server 5197 --bind 127.0.0.1 --directory .demo/preview &
+          curl --retry 5 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:5197/devboard/ > /dev/null
+          npx playwright test tests/board.spec.mjs
       - name: Verify PostgreSQL persistence and conflicts
         run: |
           docker compose up -d --build --wait

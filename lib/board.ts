@@ -153,3 +153,47 @@ export function matches(t: Task, query: string, priority: string, tag: string) {
     normalize(t.title + " " + t.description).includes(normalize(query.trim()))
   );
 }
+
+export function parseBackup(text: string) {
+  let data: unknown;
+  try {
+    data = JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    throw Error("JSON inválido. Escolha um arquivo exportado pelo DevBoard.");
+  }
+  const result = z.union([tasksSchema, snapshot]).safeParse(data);
+  if (!result.success)
+    throw Error(
+      "Backup inválido. Confira os campos, as datas e os IDs únicos de até 500 tarefas.",
+    );
+  return Array.isArray(result.data) ? result.data : result.data.tasks;
+}
+
+export function mergeBackup(current: Task[], incoming: Task[]) {
+  const existing = new Set(current.map((t) => t.id));
+  const added = incoming.filter((t) => !existing.has(t.id));
+  return [...current, ...added];
+}
+
+export type Changes = Partial<
+  Pick<Task, "priority" | "status" | "due" | "tag">
+>;
+export function patchTasks(tasks: Task[], ids: Set<string>, changes: Changes) {
+  return tasks.map((t) => (ids.has(t.id) ? { ...t, ...changes } : t));
+}
+
+export type History = { undo: Task[][]; redo: Task[][] };
+export type Step = "undo" | "redo" | "edit";
+export function nextHistory(
+  history: History,
+  previous: Task[],
+  step: Step,
+): History {
+  const { undo, redo } = history;
+  if (step === "undo")
+    return { undo: undo.slice(0, -1), redo: [...redo, previous] };
+  return {
+    undo: [...undo.slice(-19), previous],
+    redo: step === "redo" ? redo.slice(0, -1) : [],
+  };
+}

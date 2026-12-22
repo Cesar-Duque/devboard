@@ -8,7 +8,11 @@ import {
   ArrowUpRight,
   ArrowRight,
   ArrowLeft,
-  Download,
+  Archive,
+  Undo2,
+  Redo2,
+  ListChecks,
+  Pencil,
   CheckCircle2,
   Database,
   Monitor,
@@ -27,10 +31,14 @@ import {
   move,
   snapshot,
   today,
+  nextHistory,
+  type History,
+  type Step,
   type Task,
   type Board,
 } from "../lib/board";
 
+import { Backup, Batch } from "./Operations";
 const demo = process.env.NEXT_PUBLIC_DEMO === "1";
 const storageKey = "devboard-v1";
 function readBrowser() {
@@ -60,6 +68,26 @@ export default function Home() {
     [drag, dragging] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const time = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [history, remember] = useState<History>({ undo: [], redo: [] });
+  const [operation, panel] = useState<"backup" | "batch" | null>(null);
+  const [selecting, selectMode] = useState(false);
+  const [selected, select] = useState(new Set<string>());
+  const saving = useRef(false);
+  function exitSelection() {
+    selectMode(false);
+    select(new Set());
+  }
+  function cancel() {
+    panel(null);
+    fail("");
+  }
+  function toggle(id: string) {
+    select((old) => {
+      const next = new Set(old);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
   const tasks = board?.tasks ?? [];
   const done = tasks.filter((t) => t.status === columns[3]).length;
   const percent = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
@@ -67,6 +95,7 @@ export default function Home() {
   const filtered = Boolean(priority || tag || query);
   const exists = tasks.some((t) => t.id === draft?.id);
   function clear() {
+    select(new Set());
     search("");
     filter("");
     category("");
@@ -102,7 +131,8 @@ export default function Home() {
     };
   }, []);
   function open(task?: Task, status: Task["status"] = columns[0]) {
-    if (busy || !board) return;
+    if (busy || !board || selecting) return;
+    fail("");
     confirmDelete(false);
     edit(
       task ?? {
@@ -122,8 +152,9 @@ export default function Home() {
     edit(undefined);
     confirmDelete(false);
   }
-  async function save(rows: Task[], message: string) {
-    if (!board || busy) return;
+  async function save(rows: Task[], message: string, step: Step = "edit") {
+    if (!board || busy || saving.current) return;
+    saving.current = true;
     setBusy(true);
     fail("");
     try {
@@ -143,7 +174,13 @@ export default function Home() {
         if (!res.ok) throw Error();
         next = snapshot.parse(await res.json());
       }
+      remember((old) => nextHistory(old, board.tasks, step));
       setBoard(next);
+      if (operation || step !== "edit") {
+        cancel();
+        exitSelection();
+        clear();
+      }
       if (draft) {
         close();
         clear();
@@ -158,9 +195,46 @@ export default function Home() {
             : "Não foi possível salvar. Os dados anteriores foram mantidos na tela.",
       );
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
+  function travel(step: "undo" | "redo") {
+    const previous = history[step].at(-1);
+    if (previous && !busy && !draft && !operation && !selecting)
+      void save(
+        previous,
+        step === "undo" ? "Ação desfeita" : "Ação refeita",
+        step,
+      );
+  }
+  useEffect(() => {
+    function keyboard(e: KeyboardEvent) {
+      if (
+        !(e.ctrlKey || e.metaKey) ||
+        e.altKey ||
+        e.repeat ||
+        e.defaultPrevented ||
+        draft ||
+        operation ||
+        selecting ||
+        busy
+      )
+        return;
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest("input,textarea,select,[contenteditable]")
+      )
+        return;
+      const key = e.key.toLowerCase();
+      if (key === "z" || key === "y") {
+        e.preventDefault();
+        travel(key === "y" || e.shiftKey ? "redo" : "undo");
+      }
+    }
+    window.addEventListener("keydown", keyboard);
+    return () => window.removeEventListener("keydown", keyboard);
+  });
   function change(id: string, status: Task["status"], before?: string) {
     const next = move(tasks, id, status, before);
     if (next !== tasks) save(next, "Tarefa movida");
@@ -182,6 +256,7 @@ export default function Home() {
       </button>
     </div>
   );
+  const props = { tasks, busy, cancel, commit: save, warning };
   return (
     <>
       <header>
@@ -190,7 +265,7 @@ export default function Home() {
             <i>
               <Columns3 />
             </i>
-            DevBoard
+            DevBoard <span className="version">2.0</span>
           </div>
           <span className="source">
             {demo ? <Monitor /> : <Database />}
@@ -207,14 +282,34 @@ export default function Home() {
             <small className="kicker">ESPAÇO DE TRABALHO</small>
             <h1>Quadro de projetos</h1>
           </div>
-          <button
-            className="primary"
-            disabled={!board || busy}
-            onClick={() => open()}
-          >
-            <Plus />
-            Nova tarefa
-          </button>
+          <div className="boardActions">
+            <div className="history">
+              <button
+                aria-label="Desfazer"
+                title="Desfazer (Ctrl+Z)"
+                disabled={!history.undo.length || busy || selecting}
+                onClick={() => travel("undo")}
+              >
+                <Undo2 />
+              </button>
+              <button
+                aria-label="Refazer"
+                title="Refazer (Ctrl+Shift+Z)"
+                disabled={!history.redo.length || busy || selecting}
+                onClick={() => travel("redo")}
+              >
+                <Redo2 />
+              </button>
+            </div>
+            <button
+              className="primary"
+              disabled={!board || busy || selecting}
+              onClick={() => open()}
+            >
+              <Plus />
+              Nova tarefa
+            </button>
+          </div>
         </div>
         <div className="progress">
           <CheckCircle2 />
@@ -231,10 +326,19 @@ export default function Home() {
               aria-label="Buscar tarefas"
               placeholder="Buscar tarefas..."
               value={query}
-              onChange={(e) => search(e.target.value)}
+              onChange={(e) => {
+                select(new Set());
+                search(e.target.value);
+              }}
             />
             {query && (
-              <button aria-label="Limpar busca" onClick={() => search("")}>
+              <button
+                aria-label="Limpar busca"
+                onClick={() => {
+                  select(new Set());
+                  search("");
+                }}
+              >
                 <X />
               </button>
             )}
@@ -242,7 +346,10 @@ export default function Home() {
           <select
             aria-label="Filtrar prioridade"
             value={priority}
-            onChange={(e) => filter(e.target.value)}
+            onChange={(e) => {
+              select(new Set());
+              filter(e.target.value);
+            }}
           >
             <option value="">Prioridade</option>
             {priorities.map((x) => (
@@ -252,7 +359,10 @@ export default function Home() {
           <select
             aria-label="Filtrar categoria"
             value={tag}
-            onChange={(e) => category(e.target.value)}
+            onChange={(e) => {
+              select(new Set());
+              category(e.target.value);
+            }}
           >
             <option value="">Categoria</option>
             {tags.map((x) => (
@@ -264,12 +374,63 @@ export default function Home() {
               Limpar filtros
             </button>
           )}
-          <button className="export" disabled={!board} onClick={download}>
-            <Download />
-            Exportar JSON
-          </button>
+          <div className="toolActions">
+            <button
+              className="export"
+              aria-pressed={selecting}
+              disabled={!board || busy || (!selecting && !visible.length)}
+              onClick={() => (selecting ? exitSelection() : selectMode(true))}
+            >
+              <ListChecks />
+              {selecting ? "Sair da seleção" : "Selecionar"}
+            </button>
+            <button
+              className="export"
+              disabled={!board || busy || selecting}
+              onClick={() => {
+                fail("");
+                panel("backup");
+              }}
+            >
+              <Archive />
+              Backup
+            </button>
+          </div>
         </div>
-        {!draft && warning}
+        {selecting && (
+          <div className="selection">
+            <label>
+              <input
+                type="checkbox"
+                checked={!!visible.length && visible.length === selected.size}
+                onChange={(e) =>
+                  select(
+                    new Set(e.target.checked ? visible.map((t) => t.id) : []),
+                  )
+                }
+              />
+              Todas as visíveis ({visible.length})
+            </label>
+            <span aria-live="polite">{selected.size} selecionadas</span>
+            <button
+              className="primary"
+              disabled={!selected.size || busy}
+              onClick={() => {
+                fail("");
+                panel("batch");
+              }}
+            >
+              <Pencil />
+              Editar seleção
+            </button>
+            <button aria-label="Cancelar seleção" onClick={exitSelection}>
+              <X />
+            </button>
+          </div>
+        )}
+        {operation === "backup" && <Backup {...props} download={download} />}
+        {operation === "batch" && <Batch {...props} ids={selected} />}
+        {!draft && !operation && warning}
         {!board && !error && <p role="status">Carregando quadro…</p>}
         {board && (
           <div className="board">
@@ -299,6 +460,7 @@ export default function Home() {
                     <h2>{status}</h2>
                     <span className="num">{group.length}</span>
                     <button
+                      hidden={selecting}
                       aria-label={"Adicionar em " + status}
                       onClick={() => open(undefined, status)}
                     >
@@ -310,8 +472,14 @@ export default function Home() {
                     return (
                       <article
                         key={t.id}
-                        draggable={!busy}
-                        className={drag === t.id ? "drag" : ""}
+                        draggable={!busy && !selecting}
+                        className={
+                          selected.has(t.id)
+                            ? "picked"
+                            : drag === t.id
+                              ? "drag"
+                              : ""
+                        }
                         onDragStart={(e) => {
                           dragging(t.id);
                           e.dataTransfer.setData("text/plain", t.id);
@@ -330,6 +498,14 @@ export default function Home() {
                         }}
                       >
                         <div className="cardHead">
+                          {selecting && (
+                            <input
+                              type="checkbox"
+                              checked={selected.has(t.id)}
+                              aria-label={"Selecionar " + t.title}
+                              onChange={() => toggle(t.id)}
+                            />
+                          )}
                           <span className={"tag tag" + tags.indexOf(t.tag)}>
                             {t.tag}
                           </span>
@@ -341,13 +517,17 @@ export default function Home() {
                             {t.priority}
                           </span>
                           <button
+                            hidden={selecting}
                             aria-label={"Editar " + t.title}
                             onClick={() => open(t)}
                           >
                             <Ellipsis />
                           </button>
                         </div>
-                        <button className="content" onClick={() => open(t)}>
+                        <button
+                          className="content"
+                          onClick={() => (selecting ? toggle(t.id) : open(t))}
+                        >
                           <strong>{t.title}</strong>
                           {t.description && <span>{t.description}</span>}
                         </button>
@@ -356,7 +536,7 @@ export default function Home() {
                             {late ? <Clock3 /> : <CalendarDays />}
                             {t.due ? formatDate(t.due) : "Sem prazo"}
                           </span>
-                          {i > 0 && (
+                          {!selecting && i > 0 && (
                             <button
                               title={columns[i - 1]}
                               aria-label={"Voltar " + t.title}
@@ -366,7 +546,7 @@ export default function Home() {
                               <ArrowLeft />
                             </button>
                           )}
-                          {i < 3 && (
+                          {!selecting && i < 3 && (
                             <button
                               title={columns[i + 1]}
                               aria-label={"Avançar " + t.title}
@@ -386,6 +566,7 @@ export default function Home() {
                     </p>
                   )}
                   <button
+                    hidden={selecting}
                     className="add"
                     onClick={() => open(undefined, status)}
                   >
@@ -399,7 +580,9 @@ export default function Home() {
         )}
         <footer>
           <GripVertical />
-          Arraste os cartões ou use as setas para mover tarefas.{" "}
+          {selecting
+            ? "Alterar os filtros limpa a seleção."
+            : "Arraste os cartões ou use as setas para mover tarefas."}{" "}
           {demo
             ? "Os dados ficam neste navegador."
             : "Os dados ficam no banco local."}

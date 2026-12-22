@@ -1,4 +1,4 @@
-# DevBoard
+# DevBoard 2.0
 
 [![Verify and publish demo](https://github.com/Cesar-Duque/devboard/actions/workflows/pages.yml/badge.svg)](https://github.com/Cesar-Duque/devboard/actions/workflows/pages.yml) · [MIT](LICENSE)
 
@@ -12,7 +12,21 @@ A single-board Kanban app for tracking software projects. Built with Next.js, Ty
 
 Clique em **Nova tarefa**, defina a etapa, a prioridade, a categoria e o prazo. Clique no título para editar. Arraste os cartões ou use as setas para trocar de coluna. Solte um cartão sobre outro para posicioná-lo antes dele.
 
-A demonstração começa com oito exemplos editáveis e salva o quadro neste navegador. Limpar os dados do site remove as tarefas. **Exportar JSON** baixa todas as tarefas, inclusive as que estiverem ocultas pelos filtros.
+A demonstração começa com oito exemplos editáveis e salva o quadro neste navegador. Limpar os dados do site remove as tarefas. Em **Backup → Exportar JSON**, salve todas as tarefas, inclusive as ocultas pelos filtros.
+
+### Novidades da versão 2.0
+
+- **Backup → Importar JSON** aceita listas exportadas pela versão anterior e objetos com `version` e `tasks`. Arquivos de até 8 MiB são validados antes da confirmação. O limite é de 500 tarefas. A opção padrão mantém os cartões existentes e adiciona apenas IDs novos. Substituir troca o quadro inteiro, inclusive se o arquivo estiver vazio.
+- **Selecionar → Editar seleção** altera etapa, prioridade, categoria ou prazo em conjunto. Marque cartões ou selecione todos os resultados visíveis. Mudar os filtros limpa a seleção. Os campos sem alteração preservam os valores individuais.
+- **Desfazer** (Ctrl+Z) e **Refazer** (Ctrl+Shift+Z ou Ctrl+Y) funcionam fora dos campos de edição e também aceitam Cmd no Mac. Cada importação ou edição em lote ocupa um passo. O histórico guarda até 20 ações nesta aba e é descartado ao recarregar. O quadro salvo permanece.
+
+### Backup format
+
+Each task has a unique ID. Importing an API snapshot uses its tasks and keeps the current revision for concurrency checks. The browser demo and PostgreSQL build share the same validation and editing rules.
+
+```json
+[{"id":"demo-1","title":"Revisar alterações","description":"","status":"A fazer","priority":"Alta","tag":"Testes","due":""}]
+```
 
 ## Storage modes
 
